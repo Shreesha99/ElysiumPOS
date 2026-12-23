@@ -88,6 +88,8 @@ Never prefix private credentials with VITE_. Vite publishes every VITE_ variable
 
 Google sign-in uses Firebase Authentication's Google provider. On first sign-in, the app creates an owner profile and a separate restaurant workspace in one Firestore batch. Returning users keep their existing role and restaurant assignment. Staff accounts are not promoted to admins by Google sign-in. The rules prevent browser clients from changing their role or restaurant assignment after registration. Staff profile creation is expected to be performed by trusted Cloud Functions using the Admin SDK.
 
+**Legacy account migration:** the old Supabase auth code referenced Supabase `profiles` and `restaurants` tables, but this repository does not contain a Supabase client configuration, schema migrations, or a migration utility. Firebase Authentication users are separate identities. If the live Supabase project contains real accounts or profile data, migrate those users and their restaurant mappings before rollout, or communicate a new-account onboarding path. Do not delete or disable the old Supabase project until its data has been checked and migration is complete.
+
 ## Razorpay setup
 
 Configure VITE_RAZORPAY_KEY_ID, RAZORPAY_KEY_ID, and RAZORPAY_KEY_SECRET. The public key ID is used by Checkout in the browser. The secret stays server-side.
