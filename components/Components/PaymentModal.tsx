@@ -32,8 +32,6 @@ const PaymentModal: React.FC<Props> = ({ order, onClose, onAddPayment }) => {
   const [amount, setAmount] = useState<number>(remaining);
   const [mode, setMode] = useState<PaymentMode>("Cash");
   const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
-  const options: PaymentMode[] = ["Cash", "Card", "UPI", "Razorpay", "Other"];
 
   const quickAmounts = [100, 200, 500, remaining].filter(
     (v, i, arr) => v > 0 && arr.indexOf(v) === i
@@ -58,9 +56,10 @@ const PaymentModal: React.FC<Props> = ({ order, onClose, onAddPayment }) => {
       setTimeout(() => setShowReceipt(true), 800);
     } catch (error) {
       setStatus("failed");
+      setLoading(false);
       toast("Payment failed. Please try again.", "error");
     } finally {
-      setLoading(false);
+      if (mode !== "Razorpay") setLoading(false);
     }
   };
 
@@ -117,22 +116,30 @@ const PaymentModal: React.FC<Props> = ({ order, onClose, onAddPayment }) => {
           }
 
           setStatus("success");
+          setLoading(false);
           toast(`₹${amount.toFixed(2)} received successfully`, "success");
           setTimeout(() => setShowReceipt(true), 800);
         } catch (error) {
           setStatus("failed");
+          setLoading(false);
           toast("Payment could not be verified. Contact support before retrying.", "error");
         }
       },
       modal: {
         ondismiss: () => {
           setStatus("cancelled");
+          setLoading(false);
           toast("Payment cancelled", "info");
         },
       },
     };
 
     const razorpay = new (window as any).Razorpay(options);
+    razorpay.on("payment.failed", () => {
+      setStatus("failed");
+      setLoading(false);
+      toast("Payment failed. You can try again.", "error");
+    });
     razorpay.open();
   };
 
