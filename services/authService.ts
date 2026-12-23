@@ -71,7 +71,6 @@ const createOwnerWorkspace = async (firebaseUser: FirebaseUser): Promise<AppUser
     email,
     role: "admin",
     restaurantId: restaurantRef.id,
-    authProvider: "google",
     createdAt: serverTimestamp(),
   });
 
