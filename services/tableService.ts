@@ -25,24 +25,36 @@ export const tableService = {
     })) as Table[];
   },
 
-  subscribe(callback: (data: Table[]) => void) {
-    let unsubscribe: (() => void) | null = null;
+  subscribe(
+    callback: (data: Table[]) => void,
+    onError?: (error: unknown) => void
+  ) {
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
 
-    getRestaurantId().then((restaurantId) => {
-      const colRef = collection(db, "restaurants", restaurantId, "tables");
-
-      unsubscribe = onSnapshot(colRef, (snapshot) => {
-        const data = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        })) as Table[];
-
-        callback(data);
+    getRestaurantId()
+      .then((restaurantId) => {
+        if (cancelled) return;
+        const colRef = collection(db, "restaurants", restaurantId, "tables");
+        unsubscribe = onSnapshot(
+          colRef,
+          (snapshot) => {
+            if (cancelled) return;
+            callback(snapshot.docs.map((d) => ({
+              id: d.id,
+              ...d.data(),
+            })) as Table[]);
+          },
+          (error) => onError?.(error)
+        );
+      })
+      .catch((error) => {
+        if (!cancelled) onError?.(error);
       });
-    });
 
     return () => {
-      if (unsubscribe) unsubscribe();
+      cancelled = true;
+      unsubscribe?.();
     };
   },
 
