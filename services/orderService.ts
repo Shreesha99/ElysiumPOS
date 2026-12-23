@@ -32,27 +32,40 @@ export const orderService = {
     })) as Order[];
   },
 
-  subscribe(callback: (data: Order[]) => void) {
-    let unsubscribe: (() => void) | null = null;
+  subscribe(
+    callback: (data: Order[]) => void,
+    onError?: (error: unknown) => void
+  ) {
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
 
-    getRestaurantId().then((restaurantId) => {
-      const colRef = query(
-        collection(db, "restaurants", restaurantId, "orders"),
-        orderBy("createdAt", "desc")
-      );
+    getRestaurantId()
+      .then((restaurantId) => {
+        if (cancelled) return;
+        const colRef = query(
+          collection(db, "restaurants", restaurantId, "orders"),
+          orderBy("createdAt", "desc")
+        );
 
-      unsubscribe = onSnapshot(colRef, (snapshot) => {
-        const data = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        })) as Order[];
-
-        callback(data);
+        unsubscribe = onSnapshot(
+          colRef,
+          (snapshot) => {
+            if (cancelled) return;
+            callback(snapshot.docs.map((d) => ({
+              id: d.id,
+              ...d.data(),
+            })) as Order[]);
+          },
+          (error) => onError?.(error)
+        );
+      })
+      .catch((error) => {
+        if (!cancelled) onError?.(error);
       });
-    });
 
     return () => {
-      if (unsubscribe) unsubscribe();
+      cancelled = true;
+      unsubscribe?.();
     };
   },
 
@@ -199,42 +212,62 @@ export const orderService = {
     orderId: string,
     payment: Omit<PaymentRecord, "id" | "createdAt">
   ) {
+    const amount = Number(payment.amount);
+    const amountPaise = Math.round(amount * 100);
+
+    if (
+      !Number.isFinite(amount) ||
+      amountPaise <= 0 ||
+      !Number.isSafeInteger(amountPaise) ||
+      Math.abs(amount * 100 - amountPaise) > 0.00001
+    ) {
+      throw new Error("INVALID_PAYMENT_AMOUNT");
+    }
+
     const restaurantId = await getRestaurantId();
     const orderRef = doc(db, "restaurants", restaurantId, "orders", orderId);
 
     await runTransaction(db, async (transaction) => {
       const snapshot = await transaction.get(orderRef);
-
       if (!snapshot.exists()) throw new Error("ORDER_NOT_FOUND");
 
       const order = snapshot.data() as Order;
-
       if (order.status === "Voided") throw new Error("CANNOT_PAY_VOIDED_ORDER");
+
+      const payments = Array.isArray(order.payments) ? order.payments : [];
+      const totalPaise = Math.round(Number(order.total) * 100);
+      const paidPaise = payments.reduce(
+        (sum, existingPayment) => sum + Math.round(Number(existingPayment.amount) * 100),
+        0
+      );
+
+      if (
+        !Number.isSafeInteger(totalPaise) ||
+        amountPaise > totalPaise - paidPaise
+      ) {
+        throw new Error("PAYMENT_EXCEEDS_BALANCE");
+      }
 
       const newPayment: PaymentRecord = {
         ...payment,
+        amount: amountPaise / 100,
         id: crypto.randomUUID(),
         createdAt: Timestamp.now(),
       };
-
-      const updatedPayments = [...(order.payments || []), newPayment];
-
-      const totalPaid = updatedPayments.reduce((sum, p) => sum + p.amount, 0);
+      const updatedPayments = [...payments, newPayment];
+      const newTotalPaidPaise = paidPaise + amountPaise;
 
       let newPaymentStatus: PaymentStatus = "Unpaid";
-
-      if (totalPaid >= order.total) {
+      if (newTotalPaidPaise >= totalPaise) {
         newPaymentStatus = "Paid";
-      } else if (totalPaid > 0) {
+      } else if (newTotalPaidPaise > 0) {
         newPaymentStatus = "PartiallyPaid";
       }
 
       transaction.update(orderRef, {
         payments: updatedPayments,
         paymentStatus: newPaymentStatus,
-        ...(newPaymentStatus === "Paid" && {
-          paidAt: serverTimestamp(),
-        }),
+        ...(newPaymentStatus === "Paid" ? { paidAt: serverTimestamp() } : {}),
         updatedAt: serverTimestamp(),
       });
     });
