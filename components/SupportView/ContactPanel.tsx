@@ -16,6 +16,7 @@ const ContactPanel: React.FC<Props> = ({
   message,
   setMessage,
   submitted,
+  setSubmitted,
   onSubmit,
   isSubmitting,
   error,
@@ -32,6 +33,13 @@ const ContactPanel: React.FC<Props> = ({
             <p className="mt-4 text-sm dark:text-white">
               Message sent successfully. Our team will get back to you.
             </p>
+            <button
+              type="button"
+              onClick={() => setSubmitted(false)}
+              className="mt-4 text-sm font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
+            >
+              Send another message
+            </button>
           </div>
         ) : (
           <>
