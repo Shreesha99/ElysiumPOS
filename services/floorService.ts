@@ -12,24 +12,36 @@ import { getRestaurantId } from "./restaurantContext";
 import { Floor } from "../types";
 
 export const floorService = {
-  subscribe(callback: (data: Floor[]) => void) {
-    let unsubscribe: (() => void) | null = null;
+  subscribe(
+    callback: (data: Floor[]) => void,
+    onError?: (error: unknown) => void
+  ) {
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
 
-    getRestaurantId().then((restaurantId) => {
-      const colRef = collection(db, "restaurants", restaurantId, "floors");
-
-      unsubscribe = onSnapshot(colRef, (snapshot) => {
-        const data = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        })) as Floor[];
-
-        callback(data);
+    getRestaurantId()
+      .then((restaurantId) => {
+        if (cancelled) return;
+        const colRef = collection(db, "restaurants", restaurantId, "floors");
+        unsubscribe = onSnapshot(
+          colRef,
+          (snapshot) => {
+            if (cancelled) return;
+            callback(snapshot.docs.map((d) => ({
+              id: d.id,
+              ...d.data(),
+            })) as Floor[]);
+          },
+          (error) => onError?.(error)
+        );
+      })
+      .catch((error) => {
+        if (!cancelled) onError?.(error);
       });
-    });
 
     return () => {
-      if (unsubscribe) unsubscribe();
+      cancelled = true;
+      unsubscribe?.();
     };
   },
   async getAll(): Promise<Floor[]> {
