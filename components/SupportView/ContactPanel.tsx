@@ -49,7 +49,7 @@ const ContactPanel: React.FC<Props> = ({
               placeholder="Describe your issue..."
               maxLength={5000}
               aria-label="Support message"
-              className={\`w-full \${textareaHeight} bg-zinc-100 dark:bg-zinc-800 rounded-lg px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-indigo-500\`}
+              className={`w-full ${textareaHeight} bg-zinc-100 dark:bg-zinc-800 rounded-lg px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-indigo-500`}
             />
 
             <div className="flex items-center justify-between text-xs text-zinc-400">
