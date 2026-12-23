@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { authorizeAdmin } from "../server/firebaseAdmin.js";
 
 const escapeHtml = (value) =>
   String(value)
@@ -14,21 +15,28 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
+  const principal = await authorizeAdmin(req, res);
+  if (!principal) return;
+
   const body = req.body && typeof req.body === "object" ? req.body : {};
-  const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : "";
-  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const message = typeof body.message === "string" ? body.message.trim() : "";
 
-  if (
-    !email ||
-    email.length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) ||
-    !message ||
-    message.length > 5000
-  ) {
+  if (!message || message.length > 5000) {
     return res.status(400).json({
-      error: "Provide a valid email and a message under 5,000 characters",
+      error: "Enter a message under 5,000 characters",
       code: "INVALID_SUPPORT_REQUEST",
+    });
+  }
+
+  const profileSnapshot = await principal.db.collection("users").doc(principal.uid).get();
+  const profile = profileSnapshot.data() || {};
+  const name = typeof profile.name === "string" ? profile.name.trim().slice(0, 100) : "Elysium user";
+  const email = typeof profile.email === "string" ? profile.email.trim().toLowerCase() : "";
+
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    return res.status(400).json({
+      error: "Your account does not have a valid contact email",
+      code: "SUPPORT_EMAIL_MISSING",
     });
   }
 
@@ -53,15 +61,17 @@ export default async function handler(req, res) {
       from: '"Elysium Support" <' + SMTP_USER + ">",
       to: "hello@the-elysium-project.in",
       replyTo: email,
-      subject: "New Support Query from " + (name || "User").replace(/[\r\n]/g, " "),
+      subject: "New Support Query from " + name.replace(/[\r\n]/g, " "),
       text:
-        "New Support Query\n\nName: " + (name || "Not provided") +
-        "\nEmail: " + email + "\n\n" + message,
+        "New Support Query\n\nName: " + name +
+        "\nEmail: " + email + "\nRestaurant ID: " + principal.restaurantId +
+        "\n\n" + message,
       html:
         '<div style="font-family:Arial,sans-serif;padding:20px">' +
         "<h2>New Support Query</h2>" +
         "<p><strong>Name:</strong> " + safeName + "</p>" +
         "<p><strong>Email:</strong> " + safeEmail + "</p>" +
+        "<p><strong>Restaurant:</strong> " + escapeHtml(principal.restaurantId) + "</p>" +
         "<hr />" +
         "<p>" + safeMessage + "</p>" +
         "</div>",
