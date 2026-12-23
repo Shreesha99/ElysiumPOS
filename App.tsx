@@ -123,6 +123,7 @@ const App: React.FC = () => {
       setTables(tables);
       setFloors(floors);
       setMenuItems(menu);
+      setOrders(orders);
 
       toast("All systems synchronized successfully", "success");
     } catch (err) {
@@ -188,12 +189,37 @@ const App: React.FC = () => {
   }, [selectedTableId, orders]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setMenuItems([]);
+      setFloors([]);
+      setTables([]);
+      setWaiters([]);
+      setOrders([]);
+      return;
+    }
 
-    console.log("User ready, skipping data services for now");
+    const reportSubscriptionError = (error: unknown) => {
+      console.error("A restaurant data subscription failed:", error);
+    };
 
-    return () => {};
-  }, [user]);
+    const unsubscribeStaff = staffService.subscribe(setWaiters, reportSubscriptionError);
+    const unsubscribeTables = tableService.subscribe((data) => {
+      if (!isEditMode && !isSavingLayout) setTables(data);
+    }, reportSubscriptionError);
+    const unsubscribeFloors = floorService.subscribe((data) => {
+      if (!isEditMode && !isSavingLayout) setFloors(data);
+    }, reportSubscriptionError);
+    const unsubscribeMenu = menuService.subscribe(setMenuItems, reportSubscriptionError);
+    const unsubscribeOrders = orderService.subscribe(setOrders, reportSubscriptionError);
+
+    return () => {
+      unsubscribeStaff();
+      unsubscribeTables();
+      unsubscribeFloors();
+      unsubscribeMenu();
+      unsubscribeOrders();
+    };
+  }, [user, isEditMode, isSavingLayout]);
 
   // useEffect(() => {
   //   if (!user) return;
@@ -237,23 +263,29 @@ const App: React.FC = () => {
     }
   }, [floors]);
 
-  const handleLogout = () => {
-    authService.logout();
-    setUser(null);
-    setMenuItems([]);
-    setFloors([]);
-    setTables([]);
-    setWaiters([]);
-    setOrders([]);
-    setCart([]);
-    setSelectedTableId(null);
-    setInsights([]);
-    setInsightError(null);
-    toast("User session terminated", "info");
+  const handleLogout = async () => {
+    try {
+      await authService.logout();
+    } catch (error) {
+      console.error("Logout failed:", error);
+    } finally {
+      setUser(null);
+      setMenuItems([]);
+      setFloors([]);
+      setTables([]);
+      setWaiters([]);
+      setOrders([]);
+      setCart([]);
+      setSelectedTableId(null);
+      setInsights([]);
+      setInsightError(null);
+      toast("User session terminated", "info");
+    }
   };
 
   const activeTables = isEditMode ? draftTables : tables;
   const activeFloors = isEditMode ? draftFloors : floors;
+  const paymentOrder = orders.find((item) => item.id === paymentOrderId) ?? null;
 
   const selectedTable = useMemo(
     () => activeTables.find((t) => t.id === selectedTableId),
@@ -331,29 +363,19 @@ const App: React.FC = () => {
   }, [darkMode]);
 
   useEffect(() => {
-    const timeout = setTimeout(() => {
-      setAuthLoading(false);
-    }, 2000); // fallback
-
-    return () => clearTimeout(timeout);
-  }, []);
-
-  useEffect(() => {
     let mounted = true;
 
-    const init = async () => {
-      const user = await authService.getCurrentUser();
+    const unsubscribe = authService.subscribe((authenticatedUser) => {
+      if (!mounted) return;
 
-      if (mounted) {
-        setUser(user);
-        setAuthLoading(false);
+      if (authenticatedUser && authenticatedUser.role !== "admin") {
+        void authService.logout();
+        setUser(null);
+      } else {
+        setUser(authenticatedUser);
       }
-    };
 
-    init();
-
-    const unsubscribe = authService.subscribe((u) => {
-      setUser(u);
+      setAuthLoading(false);
     });
 
     return () => {
@@ -1126,9 +1148,9 @@ const App: React.FC = () => {
       <main className="flex-1 lg:ml-72 transition-all relative min-w-0 h-screen overflow-hidden">
         {renderContent()}
       </main>
-      {paymentOrderId && (
+      {paymentOrder && (
         <PaymentModal
-          order={orders.find((o) => o.id === paymentOrderId)!}
+          order={paymentOrder}
           onClose={() => setPaymentOrderId(null)}
           onAddPayment={async (amount, mode) => {
             const order = orders.find((o) => o.id === paymentOrderId);
