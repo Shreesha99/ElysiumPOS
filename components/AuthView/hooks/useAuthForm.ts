@@ -27,8 +27,11 @@ const useAuthForm = (
       e.email = "Enter a valid email address";
     }
 
-    if (password.length < 8) {
-      e.password = "Password must be at least 8 characters";
+    const minimumPasswordLength = isRegister ? 8 : 6;
+    if (password.length < minimumPasswordLength) {
+      e.password = isRegister
+        ? "Password must be at least 8 characters"
+        : "Enter your password";
     }
 
     setErrors(e);
