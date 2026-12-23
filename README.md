@@ -27,7 +27,7 @@ The application uses Firebase as its identity provider. Do not add a second brow
 
 - Node.js 20 or newer.
 - npm.
-- A Firebase project with Email/Password Authentication and Cloud Firestore enabled.
+- A Firebase project with Google and Email/Password Authentication and Cloud Firestore enabled.
 - A Vercel project for the serverless API routes.
 - Optional Razorpay, Gemini, and SMTP credentials for the corresponding features.
 
@@ -73,19 +73,20 @@ Never prefix private credentials with VITE_. Vite publishes every VITE_ variable
 
 ## Firebase setup
 
-1. Enable Email/Password sign-in in Firebase Authentication.
-2. Create the Cloud Firestore database.
-3. Add the Firebase web app values to .env.local.
-4. Create a Firebase service account and configure FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY in the Vercel environment.
-5. Deploy the tenant-scoped Firestore rules:
+1. Enable **Google** and **Email/Password** sign-in providers in Firebase Authentication.
+2. In Firebase Authentication settings, add every real app hostname to **Authorized domains**, including the Vercel production domain and any Vercel preview domain you intend to use. The local development hostname is normally pre-authorized.
+3. Create the Cloud Firestore database.
+4. Add the Firebase web app values to .env.local. The configured authDomain must be the Firebase Authentication domain for this project.
+5. Create a Firebase service account and configure FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY in the Vercel environment.
+6. Deploy the tenant-scoped Firestore rules:
 
    firebase deploy --only firestore:rules
 
-6. Deploy the staff-management Cloud Functions when using staff provisioning:
+7. Deploy the staff-management Cloud Functions when using staff provisioning:
 
    firebase deploy --only functions
 
-Restaurant registration creates the owner profile and restaurant document atomically. The rules intentionally prevent a browser client from changing its role or restaurant assignment after registration. Staff profile creation is expected to be performed by trusted Cloud Functions using the Admin SDK.
+Google sign-in uses Firebase Authentication's Google provider. On first sign-in, the app creates an owner profile and a separate restaurant workspace in one Firestore batch. Returning users keep their existing role and restaurant assignment. Staff accounts are not promoted to admins by Google sign-in. The rules prevent browser clients from changing their role or restaurant assignment after registration. Staff profile creation is expected to be performed by trusted Cloud Functions using the Admin SDK.
 
 ## Razorpay setup
 
