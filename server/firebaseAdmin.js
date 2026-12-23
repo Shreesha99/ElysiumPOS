@@ -43,7 +43,7 @@ export async function authorizeAdmin(req, res) {
 
   try {
     app = getAdminApp();
-    decodedToken = await getAuth(app).verifyIdToken(match[1]);
+    decodedToken = await getAuth(app).verifyIdToken(match[1], true);
   } catch (error) {
     if (error?.code === "FIREBASE_ADMIN_CONFIG_MISSING") {
       res.status(503).json({
@@ -62,7 +62,11 @@ export async function authorizeAdmin(req, res) {
     const profileSnapshot = await db.collection("users").doc(decodedToken.uid).get();
     const profile = profileSnapshot.data();
 
-    if (!profileSnapshot.exists || !profile?.restaurantId) {
+    if (
+      !profileSnapshot.exists ||
+      typeof profile?.restaurantId !== "string" ||
+      !profile.restaurantId
+    ) {
       res.status(403).json({ error: "Restaurant access is not configured", code: "PROFILE_NOT_FOUND" });
       return null;
     }
