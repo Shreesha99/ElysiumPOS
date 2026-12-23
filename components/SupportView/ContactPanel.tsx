@@ -1,11 +1,14 @@
 import React from "react";
-import { Mail, Phone, Send, CheckCircle2 } from "lucide-react";
+import { Mail, Phone, Send, CheckCircle2, Loader2 } from "lucide-react";
 
 interface Props {
   message: string;
   setMessage: (val: string) => void;
   submitted: boolean;
   setSubmitted: (val: boolean) => void;
+  onSubmit: () => void;
+  isSubmitting: boolean;
+  error: string | null;
   textareaHeight?: string;
 }
 
@@ -13,7 +16,9 @@ const ContactPanel: React.FC<Props> = ({
   message,
   setMessage,
   submitted,
-  setSubmitted,
+  onSubmit,
+  isSubmitting,
+  error,
   textareaHeight = "h-28",
 }) => {
   return (
@@ -22,32 +27,50 @@ const ContactPanel: React.FC<Props> = ({
         <h2 className="font-semibold dark:text-white">Submit a Message</h2>
 
         {submitted ? (
-          <div className="flex flex-col items-center text-center py-6">
+          <div className="flex flex-col items-center text-center py-6" role="status">
             <CheckCircle2 size={36} className="text-emerald-500" />
             <p className="mt-4 text-sm dark:text-white">
-              Message submitted successfully
+              Message sent successfully. Our team will get back to you.
             </p>
           </div>
         ) : (
           <>
             <textarea
               value={message}
-              onChange={(e) => setMessage(e.target.value)}
+              onChange={(event) => setMessage(event.target.value)}
               placeholder="Describe your issue..."
-              className={`w-full ${textareaHeight} bg-zinc-100 dark:bg-zinc-800 rounded-lg px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-indigo-500`}
+              maxLength={5000}
+              aria-label="Support message"
+              className={\`w-full \${textareaHeight} bg-zinc-100 dark:bg-zinc-800 rounded-lg px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-indigo-500\`}
             />
 
+            <div className="flex items-center justify-between text-xs text-zinc-400">
+              <span>Do not include passwords or payment card details.</span>
+              <span>{message.length}/5000</span>
+            </div>
+
+            {error && (
+              <p className="text-sm text-rose-600 dark:text-rose-400" role="alert">
+                {error}
+              </p>
+            )}
+
             <button
-              onClick={() => {
-                if (message.trim()) {
-                  setSubmitted(true);
-                  setMessage("");
-                }
-              }}
-              className="w-full bg-indigo-600 text-white py-3 rounded-lg text-sm font-medium hover:bg-indigo-700 transition flex items-center justify-center gap-2"
+              onClick={onSubmit}
+              disabled={isSubmitting || !message.trim()}
+              className="w-full bg-indigo-600 text-white py-3 rounded-lg text-sm font-medium hover:bg-indigo-700 transition flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <Send size={16} />
-              Submit Message
+              {isSubmitting ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" />
+                  Sending...
+                </>
+              ) : (
+                <>
+                  <Send size={16} />
+                  Send Message
+                </>
+              )}
             </button>
           </>
         )}
