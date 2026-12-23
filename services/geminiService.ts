@@ -1,114 +1,83 @@
-import { GoogleGenAI, Type } from "@google/genai";
-import { MenuItem, CartItem, BusinessInsight } from "../types";
+import { BusinessInsight, CartItem, MenuItem } from "../types";
+import { auth } from "./firebase";
 
-/**
- * Deterministically retrieves the Gemini AI client.
- * Performs strict validation on the environment variable to prevent phantom "Key Missing" errors.
- */
-const getAIClient = () => {
-  // Access the injected environment variable
-  const apiKey = process.env.API_KEY;
-  
-  // Strict multi-point validation
-  const isInvalid = !apiKey || 
-                    apiKey === "API_KEY" || 
-                    apiKey === "undefined" || 
-                    apiKey === "" || 
-                    apiKey.includes("YOUR_API_KEY");
+interface GeminiResponse<T> {
+  data: T;
+}
 
-  if (isInvalid) {
-    console.error("Elysium Core: API_KEY is missing or invalid in current environment node.");
-    return null;
+const requestGemini = async <T>(body: Record<string, unknown>): Promise<T> => {
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error("AUTH_REQUIRED");
+
+  const token = await currentUser.getIdToken();
+  const response = await fetch("/api/gemini", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+    },
+    body: JSON.stringify(body),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as {
+    data?: T;
+    code?: string;
+    error?: string;
+  };
+
+  if (!response.ok) {
+    throw new Error(payload.code || "GEMINI_REQUEST_FAILED");
   }
-  
-  try {
-    return new GoogleGenAI({ apiKey });
-  } catch (e) {
-    console.error("Elysium Core: Critical initialization failure", e);
-    return null;
-  }
+
+  return (payload as GeminiResponse<T>).data;
 };
 
 export const geminiService = {
-  /**
-   * Generates upselling suggestions based on the current cart and user menu.
-   */
-  async getUpsellSuggestions(cartItems: CartItem[], menu: MenuItem[]): Promise<string[]> {
-    if (cartItems.length === 0) return [];
-    
-    const ai = getAIClient();
-    if (!ai) return [];
-    
-    const cartDesc = cartItems.map(i => `${i.name} (Qty: ${i.quantity})`).join(', ');
-    const menuDesc = menu.map(m => m.name).join(', ');
+  async getUpsellSuggestions(
+    cartItems: CartItem[],
+    menu: MenuItem[]
+  ): Promise<string[]> {
+    if (cartItems.length === 0 || menu.length === 0) return [];
 
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-3-flash-preview',
-        contents: `Given a restaurant cart with [${cartDesc}], and a full menu of [${menuDesc}], suggest 2-3 items from the menu that would pair perfectly with the current order to increase the check size. Return only a JSON array of item names.`,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING }
-          }
-        }
+      const suggestions = await requestGemini<string[]>({
+        action: "upsell",
+        cartItems: cartItems.map((item) => ({
+          name: item.name,
+          quantity: item.quantity,
+        })),
+        menu: menu.map((item) => ({ name: item.name })),
       });
-      const jsonStr = response.text?.trim() || '[]';
-      return JSON.parse(jsonStr);
+
+      return Array.isArray(suggestions) ? suggestions.slice(0, 3) : [];
     } catch (error) {
-      console.error("Elysium Core: Upsell Node Error", error);
+      console.error("Unable to load menu recommendations:", error);
       return [];
     }
   },
 
-  /**
-   * Generates business insights based on REAL user metrics.
-   */
-  async getBusinessInsights(salesData: any): Promise<BusinessInsight[]> {
-    const ai = getAIClient();
-    
-    if (!ai) {
-      throw new Error("API_KEY_MISSING");
-    }
-
+  async getBusinessInsights(salesData: {
+    revenue: number;
+    occupancy: string | number;
+    staff: number;
+    menuItems: number;
+    pendingOrders: number;
+  }): Promise<BusinessInsight[]> {
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-3-flash-preview',
-        contents: `Act as a world-class restaurant strategy consultant. Analyze these specific business metrics: 
-        Revenue: ₹${salesData.revenue}
-        Occupancy: ${salesData.occupancy}%
-        Staff: ${salesData.staff}
-        Menu Items: ${salesData.menuItems}
-        Pending: ${salesData.pendingOrders}
-        
-        Generate 6-8 actionable business insights in JSON format (title, value, trend, description, category, impact).`,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                title: { type: Type.STRING },
-                value: { type: Type.STRING },
-                trend: { type: Type.STRING, enum: ['up', 'down', 'neutral'] },
-                description: { type: Type.STRING },
-                category: { type: Type.STRING, enum: ['Revenue', 'Operations', 'Menu', 'Customer'] },
-                impact: { type: Type.STRING, enum: ['High', 'Medium', 'Low'] }
-              },
-              required: ['title', 'value', 'trend', 'description', 'category', 'impact']
-            }
-          }
-        }
+      const insights = await requestGemini<BusinessInsight[]>({
+        action: "insights",
+        salesData,
       });
-      const jsonStr = response.text?.trim() || '[]';
-      return JSON.parse(jsonStr);
-    } catch (error: any) {
-      if (error?.status === 429 || error?.message?.includes("429") || error?.message?.includes("quota")) {
-        throw new Error("QUOTA_EXHAUSTED");
+
+      if (!Array.isArray(insights)) {
+        throw new Error("INVALID_GEMINI_RESPONSE");
+      }
+      return insights;
+    } catch (error) {
+      if (error instanceof Error && error.message === "GEMINI_REQUEST_FAILED") {
+        throw error;
       }
       throw error;
     }
-  }
+  },
 };

@@ -10,6 +10,7 @@ interface Props {
 }
 
 const ReceiptView: React.FC<Props> = ({ order, amount, onClose }) => {
+  const payments = order.payments || [];
   const subtotal = order.items.reduce(
     (acc, item) => acc + item.price * item.quantity,
     0
@@ -141,7 +142,7 @@ const ReceiptView: React.FC<Props> = ({ order, amount, onClose }) => {
         <div className="border-t border-dashed border-black my-3" />
 
         <div className="text-center text-xs">
-          <div>Payment Mode: {order.payments.slice(-1)[0]?.mode}</div>
+          <div>Payment Mode: {payments.slice(-1)[0]?.mode || "Pending"}</div>
           <div className="mt-2">Thank you for dining with us</div>
           <div>Visit Again!</div>
         </div>

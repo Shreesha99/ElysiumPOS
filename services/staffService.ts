@@ -26,24 +26,36 @@ export const staffService = {
   /* =========================
    SUBSCRIBE REALTIME STAFF
 ========================== */
-  subscribe(callback: (data: Waiter[]) => void) {
-    let unsubscribe: (() => void) | null = null;
+  subscribe(
+    callback: (data: Waiter[]) => void,
+    onError?: (error: unknown) => void
+  ) {
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
 
-    getRestaurantId().then((restaurantId) => {
-      const colRef = collection(db, "restaurants", restaurantId, "waiters");
-
-      unsubscribe = onSnapshot(colRef, (snapshot) => {
-        const data = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...d.data(),
-        })) as Waiter[];
-
-        callback(data);
+    getRestaurantId()
+      .then((restaurantId) => {
+        if (cancelled) return;
+        const colRef = collection(db, "restaurants", restaurantId, "waiters");
+        unsubscribe = onSnapshot(
+          colRef,
+          (snapshot) => {
+            if (cancelled) return;
+            callback(snapshot.docs.map((d) => ({
+              id: d.id,
+              ...d.data(),
+            })) as Waiter[]);
+          },
+          (error) => onError?.(error)
+        );
+      })
+      .catch((error) => {
+        if (!cancelled) onError?.(error);
       });
-    });
 
     return () => {
-      if (unsubscribe) unsubscribe();
+      cancelled = true;
+      unsubscribe?.();
     };
   },
 

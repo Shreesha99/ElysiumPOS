@@ -11,8 +11,8 @@ interface Props {
   activeCategory: string;
   foodFilter: "All" | "Veg" | "NonVeg" | "Egg";
   openEditForm: (item: MenuItem) => void;
-  handleDeleteDish: (id: string) => void;
-  handleUpdateDish: (id: string, updates: Partial<MenuItem>) => void;
+  handleDeleteDish: (id: string) => Promise<void>;
+  handleUpdateDish: (id: string, updates: Partial<MenuItem>) => Promise<void>;
 }
 
 const InventoryGrid: React.FC<Props> = ({

@@ -5,6 +5,7 @@ import { Loader2, CheckCircle2, X } from "lucide-react";
 import PaymentModeDropdown from "./PaymentModeDropdown";
 import { toast } from "./Toaster";
 import ReceiptView from "./ReceiptView";
+import { auth } from "@/services/firebase";
 
 interface Props {
   order: Order;
@@ -13,9 +14,10 @@ interface Props {
 }
 
 const PaymentModal: React.FC<Props> = ({ order, onClose, onAddPayment }) => {
+  const payments = order.payments || [];
   const totalPaid = useMemo(
-    () => order.payments.reduce((s, p) => s + p.amount, 0),
-    [order.payments]
+    () => payments.reduce((sum, payment) => sum + payment.amount, 0),
+    [payments]
   );
 
   const [showReceipt, setShowReceipt] = useState(false);
@@ -25,109 +27,120 @@ const PaymentModal: React.FC<Props> = ({ order, onClose, onAddPayment }) => {
   >("idle");
 
   const remaining = order.total - totalPaid;
-  const progress = Math.min((totalPaid / order.total) * 100, 100);
+  const progress = order.total > 0 ? Math.min((totalPaid / order.total) * 100, 100) : 0;
 
   const [amount, setAmount] = useState<number>(remaining);
   const [mode, setMode] = useState<PaymentMode>("Cash");
   const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
-  const options: PaymentMode[] = ["Cash", "Card", "UPI", "Razorpay", "Other"];
 
   const quickAmounts = [100, 200, 500, remaining].filter(
     (v, i, arr) => v > 0 && arr.indexOf(v) === i
   );
 
   const handleSubmit = async () => {
-    if (amount <= 0 || amount > remaining) return;
-
-    setLoading(true);
-
-    if (mode === "Razorpay") {
-      await openRazorpay();
-      setLoading(false);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > remaining) {
+      toast("Enter a valid amount within the outstanding balance", "error");
       return;
     }
 
+    setLoading(true);
     try {
+      if (mode === "Razorpay") {
+        await openRazorpay();
+        return;
+      }
+
       await onAddPayment(amount, mode);
       setStatus("success");
       toast(`₹${amount} received via ${mode}`, "success");
-
-      setTimeout(() => {
-        setShowReceipt(true);
-      }, 800);
-    } catch {
+      setTimeout(() => setShowReceipt(true), 800);
+    } catch (error) {
       setStatus("failed");
-      toast("Payment failed", "error");
-    } finally {
       setLoading(false);
+      toast("Payment failed. Please try again.", "error");
+    } finally {
+      if (mode !== "Razorpay") setLoading(false);
     }
   };
 
   const openRazorpay = async () => {
-    console.log("Opening Razorpay...");
     if (!(window as any).Razorpay) {
-      alert("Razorpay SDK not loaded");
-      return;
+      throw new Error("RAZORPAY_SDK_NOT_LOADED");
     }
-    const res = await fetch("/api/create-order", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ amount }),
-    });
-    console.log("Create order response:", res);
 
-    const order = await res.json();
-    console.log("Order:", order);
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) throw new Error("AUTH_REQUIRED");
+
+    const createResponse = await fetch("/api/create-order", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token,
+      },
+      body: JSON.stringify({ amount, orderId: order.id }),
+    });
+    const paymentOrder = await createResponse.json().catch(() => ({}));
+
+    if (!createResponse.ok || !paymentOrder.id) {
+      throw new Error(paymentOrder.code || "PAYMENT_ORDER_FAILED");
+    }
+
+    const razorpayKey = import.meta.env.VITE_RAZORPAY_KEY_ID;
+    if (!razorpayKey) throw new Error("PAYMENT_NOT_CONFIGURED");
 
     const options: any = {
-      key: process.env.RAZORPAY_KEY_ID,
-      amount: order.amount,
-      currency: "INR",
+      key: razorpayKey,
+      amount: paymentOrder.amount,
+      currency: paymentOrder.currency || "INR",
       name: "Elysium POS",
-      order_id: order.id,
-
-      handler: async function (response: any) {
+      order_id: paymentOrder.id,
+      handler: async (response: any) => {
         setStatus("processing");
 
         try {
-          const verifyRes = await fetch("/api/verify-payment", {
+          const verificationToken = await auth.currentUser?.getIdToken();
+          if (!verificationToken) throw new Error("AUTH_REQUIRED");
+
+          const verifyResponse = await fetch("/api/verify-payment", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(response),
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: "Bearer " + verificationToken,
+            },
+            body: JSON.stringify({ ...response, orderId: order.id }),
           });
+          const result = await verifyResponse.json().catch(() => ({}));
 
-          const data = await verifyRes.json();
-
-          if (data.success) {
-            await onAddPayment(amount, "Razorpay");
-
-            setStatus("success");
-            toast(`₹${amount} received successfully`, "success");
-
-            setTimeout(() => {
-              setShowReceipt(true);
-            }, 800);
-          } else {
-            setStatus("failed");
-            toast("Payment verification failed", "error");
+          if (!verifyResponse.ok || !result.success) {
+            throw new Error(result.code || "PAYMENT_VERIFICATION_FAILED");
           }
-        } catch {
+
+          setStatus("success");
+          setLoading(false);
+          toast(`₹${amount.toFixed(2)} received successfully`, "success");
+          setTimeout(() => setShowReceipt(true), 800);
+        } catch (error) {
           setStatus("failed");
-          toast("Something went wrong", "error");
+          setLoading(false);
+          toast("Payment could not be verified. Contact support before retrying.", "error");
         }
       },
-
       modal: {
-        ondismiss: function () {
+        ondismiss: () => {
           setStatus("cancelled");
+          setLoading(false);
           toast("Payment cancelled", "info");
         },
       },
     };
 
-    const rzp = new (window as any).Razorpay(options);
-    rzp.open();
+    const razorpay = new (window as any).Razorpay(options);
+    razorpay.on("payment.failed", () => {
+      setStatus("failed");
+      setLoading(false);
+      toast("Payment failed. You can try again.", "error");
+    });
+    razorpay.open();
   };
 
   return (
