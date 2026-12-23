@@ -64,7 +64,7 @@ const AuthForm: React.FC<Props> = ({
         )}
         <AuthField label="Email" type="email" value={email} onChange={setEmail} error={errors.email} />
         <AuthField label="Password" type="password" value={password} onChange={setPassword} error={errors.password} />
-        <AuthSubmitButton loading={loading} isRegister={isRegister} />
+        <AuthSubmitButton loading={loading} isRegister={isRegister} disabled={googleLoading} />
       </form>
       <AuthToggleMode isRegister={isRegister} setIsRegister={setIsRegister} />
     </motion.div>
