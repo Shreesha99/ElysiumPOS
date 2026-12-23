@@ -1,7 +1,9 @@
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
   type User as FirebaseUser,
 } from "firebase/auth";
@@ -30,7 +32,7 @@ const mapUser = async (firebaseUser: FirebaseUser): Promise<AppUser> => {
   }
 
   const profile = userSnapshot.data();
-  if (!profile.restaurantId) {
+  if (typeof profile.restaurantId !== "string" || !profile.restaurantId) {
     throw new Error("RESTAURANT_NOT_ASSIGNED");
   }
   if (profile.role !== "admin" && profile.role !== "staff") {
@@ -46,6 +48,43 @@ const mapUser = async (firebaseUser: FirebaseUser): Promise<AppUser> => {
   };
 };
 
+const createOwnerWorkspace = async (firebaseUser: FirebaseUser): Promise<AppUser> => {
+  const profileRef = doc(db, "users", firebaseUser.uid);
+  const existingProfile = await getDoc(profileRef);
+
+  if (existingProfile.exists()) {
+    return mapUser(firebaseUser);
+  }
+
+  const name = firebaseUser.displayName?.trim() || firebaseUser.email?.split("@")[0] || "Restaurant owner";
+  const email = firebaseUser.email?.trim().toLowerCase();
+
+  if (!email) {
+    throw new Error("GOOGLE_EMAIL_UNAVAILABLE");
+  }
+
+  const restaurantRef = doc(collection(db, "restaurants"));
+  const batch = writeBatch(db);
+
+  batch.set(profileRef, {
+    name,
+    email,
+    role: "admin",
+    restaurantId: restaurantRef.id,
+    authProvider: "google",
+    createdAt: serverTimestamp(),
+  });
+
+  batch.set(restaurantRef, {
+    name: name + "'s Restaurant",
+    ownerId: firebaseUser.uid,
+    createdAt: serverTimestamp(),
+  });
+
+  await batch.commit();
+  return mapUser(firebaseUser);
+};
+
 export const authService = {
   login: async (email: string, password: string): Promise<AppUser> => {
     const credential = await signInWithEmailAndPassword(
@@ -56,6 +95,22 @@ export const authService = {
 
     try {
       return await mapUser(credential.user);
+    } catch (error) {
+      await signOut(auth);
+      throw error;
+    }
+  },
+
+  loginWithGoogle: async (): Promise<AppUser> => {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+
+    const credential = await signInWithPopup(auth, provider);
+
+    try {
+      // First-time Google users get an owner profile and an isolated restaurant.
+      // Existing users must retain their existing role and restaurant assignment.
+      return await createOwnerWorkspace(credential.user);
     } catch (error) {
       await signOut(auth);
       throw error;
