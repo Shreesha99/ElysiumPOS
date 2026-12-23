@@ -1,4 +1,18 @@
-import { supabase } from "./supabase";
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  type User as FirebaseUser,
+} from "firebase/auth";
+import {
+  collection,
+  doc,
+  getDoc,
+  serverTimestamp,
+  writeBatch,
+} from "firebase/firestore";
+import { auth, db } from "./firebase";
 
 export interface AppUser {
   id: string;
@@ -8,144 +22,143 @@ export interface AppUser {
   restaurantId: string;
 }
 
-/* =========================
-   INTERNAL PROFILE FETCH
-========================= */
-const getProfile = async (userId: string): Promise<AppUser> => {
-  for (let i = 0; i < 3; i++) {
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("*")
-      .eq("id", userId)
-      .single();
+const mapUser = async (firebaseUser: FirebaseUser): Promise<AppUser> => {
+  const userSnapshot = await getDoc(doc(db, "users", firebaseUser.uid));
 
-    if (data) {
-      if (!data.restaurant_id) {
-        throw new Error("Restaurant not assigned");
-      }
-
-      return {
-        id: userId,
-        email: "",
-        name: data.name,
-        role: data.role,
-        restaurantId: data.restaurant_id,
-      };
-    }
-
-    await new Promise((r) => setTimeout(r, 300));
+  if (!userSnapshot.exists()) {
+    throw new Error("USER_PROFILE_NOT_FOUND");
   }
 
-  throw new Error("Profile not found after retries");
+  const profile = userSnapshot.data();
+  if (!profile.restaurantId) {
+    throw new Error("RESTAURANT_NOT_ASSIGNED");
+  }
+  if (profile.role !== "admin" && profile.role !== "staff") {
+    throw new Error("INVALID_USER_ROLE");
+  }
+
+  return {
+    id: firebaseUser.uid,
+    email: firebaseUser.email || profile.email || "",
+    name: typeof profile.name === "string" ? profile.name : "Elysium user",
+    role: profile.role,
+    restaurantId: profile.restaurantId,
+  };
 };
 
-/* =========================
-   AUTH SERVICE
-========================= */
 export const authService = {
-  /* LOGIN */
   login: async (email: string, password: string): Promise<AppUser> => {
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
+    const credential = await signInWithEmailAndPassword(
+      auth,
+      email.trim().toLowerCase(),
+      password
+    );
 
-    if (error) throw error;
-
-    return await getProfile(data.user.id);
+    try {
+      return await mapUser(credential.user);
+    } catch (error) {
+      await signOut(auth);
+      throw error;
+    }
   },
 
-  /* REGISTER (ADMIN) */
   register: async (
     name: string,
     email: string,
     password: string
   ): Promise<AppUser> => {
-    const { data, error } = await supabase.auth.signUp({
-      email,
-      password,
-    });
+    const normalizedName = name.trim();
+    const normalizedEmail = email.trim().toLowerCase();
 
-    if (error || !data.user) throw error;
+    if (normalizedName.length < 2) {
+      throw new Error("NAME_TOO_SHORT");
+    }
+    if (password.length < 8) {
+      throw new Error("PASSWORD_TOO_SHORT");
+    }
 
-    const userId = data.user.id;
+    const credential = await createUserWithEmailAndPassword(
+      auth,
+      normalizedEmail,
+      password
+    );
 
-    // Create restaurant
-    const { data: restaurant, error: restErr } = await supabase
-      .from("restaurants")
-      .insert({
-        name: `${name}'s Restaurant`,
-        owner_id: userId,
-      })
-      .select()
-      .single();
+    const restaurantRef = doc(collection(db, "restaurants"));
+    const profileRef = doc(db, "users", credential.user.uid);
+    const batch = writeBatch(db);
 
-    if (restErr) throw restErr;
-
-    // Create profile
-    const { error: profileErr } = await supabase.from("profiles").insert({
-      id: userId,
-      name,
+    batch.set(profileRef, {
+      name: normalizedName,
+      email: normalizedEmail,
       role: "admin",
-      restaurant_id: restaurant.id,
+      restaurantId: restaurantRef.id,
+      createdAt: serverTimestamp(),
     });
 
-    if (profileErr) throw profileErr;
+    batch.set(restaurantRef, {
+      name: normalizedName + "'s Restaurant",
+      ownerId: credential.user.uid,
+      createdAt: serverTimestamp(),
+    });
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      await signOut(auth);
+      throw error;
+    }
 
     return {
-      id: userId,
-      email,
-      name,
+      id: credential.user.uid,
+      email: normalizedEmail,
+      name: normalizedName,
       role: "admin",
-      restaurantId: restaurant.id,
+      restaurantId: restaurantRef.id,
     };
   },
 
   getCurrentUser: async (): Promise<AppUser | null> => {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) return null;
+    const firebaseUser = auth.currentUser;
+    if (!firebaseUser) return null;
 
     try {
-      return await getProfile(user.id);
-    } catch (err) {
-      console.error("getCurrentUser failed:", err);
+      return await mapUser(firebaseUser);
+    } catch (error) {
+      console.error("Unable to restore the user profile:", error);
+      await signOut(auth);
       return null;
     }
   },
 
-  logout: async () => {
-    await supabase.auth.signOut();
+  logout: async (): Promise<void> => {
+    await signOut(auth);
   },
 
-  subscribe: (callback) => {
-    let lastUserId: string | null = null;
-    const { data: listener } = supabase.auth.onAuthStateChange(
-      async (_, session) => {
-        const currentId = session?.user?.id ?? null;
+  subscribe: (callback: (user: AppUser | null) => void) => {
+    let active = true;
+    let revision = 0;
 
-        if (currentId === lastUserId) return;
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      const currentRevision = ++revision;
 
-        lastUserId = currentId;
-
-        if (!session?.user) {
-          callback(null);
-          return;
-        }
-
-        try {
-          const user = await getProfile(session.user.id);
-          callback(user);
-        } catch (err) {
-          console.error("Auth sync error:", err);
-
-          // ❗ DO NOT force null repeatedly
-        }
+      if (!firebaseUser) {
+        if (active && currentRevision === revision) callback(null);
+        return;
       }
-    );
 
-    return () => listener.subscription.unsubscribe();
+      try {
+        const user = await mapUser(firebaseUser);
+        if (active && currentRevision === revision) callback(user);
+      } catch (error) {
+        console.error("Authentication profile sync failed:", error);
+        if (active && currentRevision === revision) callback(null);
+      }
+    });
+
+    return () => {
+      active = false;
+      revision += 1;
+      unsubscribe();
+    };
   },
 };
